@@ -49,7 +49,7 @@ npm install -g pnpm
 |----------|----------|----------|
 | **backend-ci.yml** | push, pull_request | 单元测试 + 集成测试 + golangci-lint v2.13 |
 | **security-scan.yml** | push, pull_request, 每周一 | govulncheck + gosec + pnpm audit |
-| **release.yml** | tag `v*` | 构建发布（PR 不触发） |
+| **release.yml** | `workflow_dispatch`（手动，填 tag 或 ref） | 构建发布（push tag 与 PR 均不触发） |
 
 ### CI 要求
 
