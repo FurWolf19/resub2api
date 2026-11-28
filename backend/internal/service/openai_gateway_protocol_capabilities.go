@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -178,14 +180,56 @@ func openAIProtocolRequiresResponses(c *gin.Context, account *Account, requested
 	return false
 }
 
+// openAIProtocolChatOnlyToolRequest 报告该请求是否属于“硬约束要求 Responses、
+// 但账号已探测确认不支持 Responses”的工具调用组合。
+//
+// raw Chat Completions 路径对同样的组合返回本地兼容性失败，让 handler 切到下一个
+// 账号；Responses 路径的硬约束（openAIProtocolRequiresResponses）会覆盖能力跟随，
+// 若不在这里拦一道，工具请求会被送到该账号并不存在的 /v1/responses。
+func openAIProtocolChatOnlyToolRequest(account *Account, requestedModel string, body []byte) bool {
+	if account == nil {
+		return false
+	}
+	hasTools := len(gjson.GetBytes(body, "tools").Array()) > 0 || len(gjson.GetBytes(body, "functions").Array()) > 0
+	if !hasTools {
+		return false
+	}
+	upstreamModel := normalizeOpenAIModelForUpstream(account, resolveOpenAIForwardModel(account, requestedModel, ""))
+	if !openai.RequiresResponsesForToolCalls(upstreamModel) {
+		return false
+	}
+	caps := openai_compat.ResolveProtocolCapabilities(account.Extra)
+	return caps.Responses.Known && !caps.Responses.Supported
+}
+
+// openAIProtocolChatOnlyToolError 构造与 raw Chat Completions 路径一致的本地
+// 兼容性错误：有账号选择器时交给 failover 换号，否则保留 JSON 400。
+func (s *OpenAIGatewayService) openAIProtocolChatOnlyToolError(c *gin.Context, account *Account, requestedModel string) error {
+	upstreamModel := normalizeOpenAIModelForUpstream(account, resolveOpenAIForwardModel(account, requestedModel, ""))
+	err := fmt.Errorf("%s requires Responses for tool calls; this account only supports Chat Completions", normalizeKnownOpenAICodexModel(upstreamModel))
+	if s.accountRepo != nil {
+		return &UpstreamFailoverError{
+			StatusCode:        http.StatusBadRequest,
+			Stage:             GatewayFailureStageRequestCompatibility,
+			Scope:             GatewayFailureScopeRequest,
+			Reason:            OpenAIResponsesToolsUnsupportedReason,
+			NextAccountAction: NextAccountRetry,
+			ClientStatusCode:  http.StatusBadRequest,
+			ClientMessage:     err.Error(),
+		}
+	}
+	writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+	return err
+}
+
 // openAIResponsesAutoMode 报告 OpenAI APIKey 账号是否处于 auto 协议模式。
-// 强制模式（force_responses / force_chat_completions）不走新的跟随入站逻辑。
+// 强制模式（force_responses / force_chat_completions）与存量显式协议开关
+// （use_responses_api）都不走新的跟随入站逻辑。
 func openAIResponsesAutoMode(account *Account) bool {
 	if account == nil || !account.IsOpenAIApiKey() || account.routesByModel() {
 		return false
 	}
-	mode, _ := account.Extra[openai_compat.ExtraKeyResponsesMode].(string)
-	return openai_compat.NormalizeResponsesSupportMode(mode) == openai_compat.ResponsesSupportModeAuto
+	return openai_compat.EffectiveResponsesMode(account.Extra) == openai_compat.ResponsesSupportModeAuto
 }
 
 // openAIProtocolProbeEligible 报告账号是否应执行双协议能力探测。

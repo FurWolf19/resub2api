@@ -187,6 +187,13 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return nil, writeOpenCodeUnsupportedModelError(c, false, routingModel)
 	}
 	requiresResponses := openAIProtocolRequiresResponses(c, account, reqModel, body, compactPath)
+	// 硬约束会盖过能力跟随；账号已探测确认不支持 Responses 时不能把工具请求发到
+	// 它并不存在的 /v1/responses，直接产生与 raw CC 路径相同的本地兼容性失败，
+	// 让 handler 换到下一个账号。
+	if requiresResponses && account.IsOpenAIApiKey() && openAIResponsesAutoMode(account) &&
+		openAIProtocolChatOnlyToolRequest(account, reqModel, body) {
+		return nil, s.openAIProtocolChatOnlyToolError(c, account, reqModel)
+	}
 	switch s.resolveUpstreamProtocolForRequest(ctx, account, APIProtocolResponses, routingModel, requiresResponses) {
 	case APIProtocolAnthropic:
 		// Responses 客户端 × Anthropic 上游：转成 Anthropic 请求走原生端点。不能落到
