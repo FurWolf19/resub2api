@@ -65,6 +65,33 @@ const ExtraKeyResponsesMode = "openai_responses_mode"
 // 值类型为 bool：true=支持、false=不支持、键缺失=未探测。
 const ExtraKeyResponsesSupported = "openai_responses_supported"
 
+// ExtraKeyUseResponsesAPI 是早期账号 extra 上出现的显式协议开关。
+// 值类型为 bool：true=该账号固定走 /v1/responses。当前写入路径已改用
+// openai_responses_mode，但存量账号仍可能带着这个键，能力判定必须读取它，
+// 否则升级后这些账号会从 Responses 被静默降级成 Chat Completions。
+const ExtraKeyUseResponsesAPI = "use_responses_api"
+
+// legacyResponsesAPIPinned 报告存量账号是否用 use_responses_api=true 指定走
+// /v1/responses。
+//
+// 只有 true 被采信：该键从未有过写入路径，"true" 的意图明确（固定 Responses），
+// 而 false/非布尔值没有历史语义，按未配置处理，避免凭空把既有 Responses 路由
+// 改成 Chat Completions。探测结论 openai_responses_supported 是对当前上游的
+// 观测，存在时优先于这条历史配置。
+func legacyResponsesAPIPinned(extra map[string]any) bool {
+	if extra == nil {
+		return false
+	}
+	if _, probed := extra[ExtraKeyResponsesSupported]; probed {
+		return false
+	}
+	if _, probed := extra[ExtraKeyProtocolCapabilities]; probed {
+		return false
+	}
+	supported, ok := extra[ExtraKeyUseResponsesAPI].(bool)
+	return ok && supported
+}
+
 // NormalizeResponsesSupportMode 归一化账号级 Responses API 路由覆盖模式。
 // 缺失或非法值按 auto 处理，以保持存量行为。
 func NormalizeResponsesSupportMode(mode string) ResponsesSupportMode {
@@ -78,21 +105,21 @@ func NormalizeResponsesSupportMode(mode string) ResponsesSupportMode {
 	}
 }
 
-// ResolveResponsesSupport 从账号的 extra map 中读取手动覆盖模式与探测标记。
+// ResolveResponsesSupport 从账号的 extra map 中读取账号级覆盖模式与探测标记。
 //
-// 标记缺失或类型不匹配时返回 ResponsesSupportUnknown——调用方应按
+// 覆盖模式优先：openai_responses_mode 缺失时回落到存量开关 use_responses_api
+// （见 EffectiveResponsesMode）。没有覆盖模式时按探测标记结论判定；标记缺失或
+// 类型不匹配时返回 ResponsesSupportUnknown——调用方应按
 // "未探测=保留旧行为=走 Responses" 处理（参见 ShouldUseResponsesAPI）。
 func ResolveResponsesSupport(extra map[string]any) AccountResponsesSupport {
 	if extra == nil {
 		return ResponsesSupportUnknown
 	}
-	if mode, ok := extra[ExtraKeyResponsesMode].(string); ok {
-		switch NormalizeResponsesSupportMode(mode) {
-		case ResponsesSupportModeForceResponses:
-			return ResponsesSupportYes
-		case ResponsesSupportModeForceChatCompletions:
-			return ResponsesSupportNo
-		}
+	switch EffectiveResponsesMode(extra) {
+	case ResponsesSupportModeForceResponses:
+		return ResponsesSupportYes
+	case ResponsesSupportModeForceChatCompletions:
+		return ResponsesSupportNo
 	}
 	v, ok := extra[ExtraKeyResponsesSupported]
 	if !ok {
@@ -106,6 +133,24 @@ func ResolveResponsesSupport(extra map[string]any) AccountResponsesSupport {
 		return ResponsesSupportYes
 	}
 	return ResponsesSupportNo
+}
+
+// EffectiveResponsesMode 返回账号生效的 Responses 路由覆盖模式。
+//
+// openai_responses_mode 是当前写入路径；缺失时回落到存量开关 use_responses_api
+// 的 true（等价 force_responses，见 legacyResponsesAPIPinned）。两者都不生效时
+// 为 auto（跟随探测结论与入站协议）。
+func EffectiveResponsesMode(extra map[string]any) ResponsesSupportMode {
+	if extra == nil {
+		return ResponsesSupportModeAuto
+	}
+	if mode, ok := extra[ExtraKeyResponsesMode].(string); ok {
+		return NormalizeResponsesSupportMode(mode)
+	}
+	if legacyResponsesAPIPinned(extra) {
+		return ResponsesSupportModeForceResponses
+	}
+	return ResponsesSupportModeAuto
 }
 
 // ShouldUseResponsesAPI 判断 OpenAI APIKey 账号的入站 /v1/chat/completions 请求

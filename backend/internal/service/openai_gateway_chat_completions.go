@@ -484,9 +484,8 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 			}
 			return fallbackResult, fallbackErr
 		}
-		responsesMode, _ := account.Extra[openai_compat.ExtraKeyResponsesMode].(string)
 		if account.IsOpenAIApiKey() &&
-			openai_compat.NormalizeResponsesSupportMode(responsesMode) == openai_compat.ResponsesSupportModeAuto &&
+			openai_compat.EffectiveResponsesMode(account.Extra) == openai_compat.ResponsesSupportModeAuto &&
 			openai_compat.ResolveResponsesSupport(account.Extra) == openai_compat.ResponsesSupportYes &&
 			!isResponsesShape &&
 			(ctx == nil || ctx.Err() == nil) &&
