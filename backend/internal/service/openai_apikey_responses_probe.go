@@ -175,8 +175,10 @@ func (s *AccountTestService) ProbeOpenAIAPIKeyResponsesSupport(ctx context.Conte
 		return
 	}
 
-	// force_responses / force_chat_completions 下 ResolveResponsesSupport 优先读 mode，探测标记不可达，探测只会白跑一次上游调用，直接跳过。
-	if mode, _ := account.Extra[openai_compat.ExtraKeyResponsesMode].(string); openai_compat.NormalizeResponsesSupportMode(mode) != openai_compat.ResponsesSupportModeAuto {
+	// force_responses / force_chat_completions（含存量 use_responses_api 开关）
+	// 下 ResolveResponsesSupport 优先读 mode，探测标记不可达，探测只会白跑一次
+	// 上游调用，直接跳过。
+	if openai_compat.EffectiveResponsesMode(account.Extra) != openai_compat.ResponsesSupportModeAuto {
 		return
 	}
 
