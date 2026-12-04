@@ -1059,7 +1059,10 @@ type GatewayConfig struct {
 	// OpenAI/Codex 请求可能在上游排队较久；默认不使用通用响应头超时截断。
 	// 设置过短会在超时后换号重试；请求可能已产生上游用量，换号会导致重复计费。
 	// 推荐 60-120 秒；默认 0 表示不设本地超时。
-	OpenAIResponseHeaderTimeout         int  `mapstructure:"openai_response_header_timeout"`
+	OpenAIResponseHeaderTimeout int `mapstructure:"openai_response_header_timeout"`
+	// MaxTokensPerRequest: 单条 usage 记录允许的最大 token 总数（默认 5000000，0 表示关闭）。
+	// 超过上限时不扣费，仍按实际 token 写入用量行并记录告警审计日志。
+	MaxTokensPerRequest                 int  `mapstructure:"max_tokens_per_request"`
 	DisableOpenAITransportErrorCooldown bool `mapstructure:"disable_openai_transport_error_cooldown"`
 	// GrokResponseHeaderTimeout bounds the pre-first-byte wait for xAI/Grok.
 	// A zero value uses the provider-safe default instead of the generic gateway timeout.
@@ -2530,6 +2533,7 @@ func setDefaults() {
 	// Gateway
 	viper.SetDefault("gateway.response_header_timeout", 600) // 600秒(10分钟)等待上游响应头，LLM高负载时可能排队较久
 	viper.SetDefault("gateway.openai_response_header_timeout", 0)
+	viper.SetDefault("gateway.max_tokens_per_request", 5000000)
 	viper.SetDefault("gateway.disable_openai_transport_error_cooldown", false)
 	viper.SetDefault("gateway.grok_response_header_timeout", 120)
 	viper.SetDefault("gateway.openai_first_output_timeout_seconds", 0)
@@ -3500,6 +3504,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.OpenAIResponseHeaderTimeout < 0 {
 		return fmt.Errorf("gateway.openai_response_header_timeout must be non-negative")
+	}
+	if c.Gateway.MaxTokensPerRequest < 0 {
+		return fmt.Errorf("gateway.max_tokens_per_request must be non-negative")
 	}
 	if c.Gateway.GrokResponseHeaderTimeout < 0 || c.Gateway.GrokResponseHeaderTimeout > 1800 {
 		return fmt.Errorf("gateway.grok_response_header_timeout must be between 0-1800 seconds")
