@@ -245,7 +245,12 @@ gateway:
   # 支持精确主机名和 "*.example.com" 通配。
   upstream_gzip_request_hosts: []
   # OpenAI/Codex upstream response header timeout (seconds, 0=disabled)
+  # A short value fails over to another account after the timeout; the request may
+  # already have produced upstream usage, so the switch can bill the same request twice.
+  # Recommended 60-120 seconds; keep 0 unless upstream stalls have been measured.
   # OpenAI/Codex 等待上游响应头超时时间（秒，0=禁用本地响应头超时）
+  # 设置过短会在超时后换号重试；请求可能已产生上游用量，换号会导致重复计费。
+  # 推荐 60-120 秒。
   openai_response_header_timeout: 0
   # Opt out of OpenAI gateway transport cooldowns (30 seconds for network reachability, 10 minutes for rejected proxy credentials).
   # Env: GATEWAY_DISABLE_OPENAI_TRANSPORT_ERROR_COOLDOWN=true; default false retains protection.

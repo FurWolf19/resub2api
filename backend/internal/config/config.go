@@ -1067,6 +1067,8 @@ type GatewayConfig struct {
 	ResponseHeaderTimeout int `mapstructure:"response_header_timeout"`
 	// OpenAIResponseHeaderTimeout: OpenAI/Codex 上游等待响应头的超时时间（秒），0表示无超时
 	// OpenAI/Codex 请求可能在上游排队较久；默认不使用通用响应头超时截断。
+	// 设置过短会在超时后换号重试；请求可能已产生上游用量，换号会导致重复计费。
+	// 推荐 60-120 秒；默认 0 表示不设本地超时。
 	OpenAIResponseHeaderTimeout         int  `mapstructure:"openai_response_header_timeout"`
 	DisableOpenAITransportErrorCooldown bool `mapstructure:"disable_openai_transport_error_cooldown"`
 	// GrokResponseHeaderTimeout bounds the pre-first-byte wait for xAI/Grok.
