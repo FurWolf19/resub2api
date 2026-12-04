@@ -28,7 +28,10 @@ var (
 
 const (
 	// schedulerSharedFallbackTimeout 是合并回源在未配置 db_fallback_timeout_seconds 时的时长上限；合并回源不随单个调用方取消。
-	schedulerSharedFallbackTimeout = 30 * time.Second
+	schedulerSharedFallbackTimeout = 5 * time.Second
+	// schedulerEmptyFallbackTTL 是空命中回源结果为空时的负缓存时长：避免空快照命中后，
+	// 串行请求每次都回源数据库。
+	schedulerEmptyFallbackTTL = 30 * time.Second
 )
 
 const (
@@ -155,6 +158,11 @@ type SchedulerSnapshotService struct {
 
 	// fallbackLoads 合并同一 bucket 的并发数据库回源。
 	fallbackLoads singleflight.Group
+
+	// emptyFallbackUntil 记录空命中回源为空的 bucket 的负缓存到期时间，
+	// 避免空快照命中后串行请求每次都回源数据库。
+	emptyFallbackMu    sync.Mutex
+	emptyFallbackUntil map[string]time.Time
 }
 
 func NewSchedulerSnapshotService(
@@ -240,13 +248,21 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 			if s.cfg.SimpleModeGroupIsolationEnabled() {
 				cached = slices.DeleteFunc(cached, func(a Account) bool { return !a.matchesSchedulingGroup(groupID) })
 			}
-			return cached, useMixed, nil
+			if len(cached) > 0 {
+				return cached, useMixed, nil
+			}
+			if s.emptyFallbackSuppressed(bucket) {
+				return nil, useMixed, nil
+			}
 		}
 	}
 
 	accounts, err := s.loadFallbackAccounts(ctx, bucket, useMixed)
 	if err != nil {
 		return nil, useMixed, err
+	}
+	if len(accounts) == 0 {
+		s.rememberEmptyFallback(bucket)
 	}
 	return accounts, useMixed, nil
 }
@@ -1675,6 +1691,33 @@ func (s *SchedulerSnapshotService) guardFallback(ctx context.Context) error {
 		return ErrSchedulerFallbackLimited
 	}
 	return ErrSchedulerCacheNotReady
+}
+
+// emptyFallbackSuppressed 报告该 bucket 是否处于“回源为空”的负缓存窗口内。
+func (s *SchedulerSnapshotService) emptyFallbackSuppressed(bucket SchedulerBucket) bool {
+	key := bucket.String()
+	s.emptyFallbackMu.Lock()
+	defer s.emptyFallbackMu.Unlock()
+	until, ok := s.emptyFallbackUntil[key]
+	if !ok {
+		return false
+	}
+	if time.Now().Before(until) {
+		return true
+	}
+	delete(s.emptyFallbackUntil, key)
+	return false
+}
+
+// rememberEmptyFallback 记录一次空回源结果，窗口内同一 bucket 的重复空命中不再打库。
+func (s *SchedulerSnapshotService) rememberEmptyFallback(bucket SchedulerBucket) {
+	key := bucket.String()
+	s.emptyFallbackMu.Lock()
+	defer s.emptyFallbackMu.Unlock()
+	if s.emptyFallbackUntil == nil {
+		s.emptyFallbackUntil = make(map[string]time.Time)
+	}
+	s.emptyFallbackUntil[key] = time.Now().Add(schedulerEmptyFallbackTTL)
 }
 
 func (s *SchedulerSnapshotService) withFallbackTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
