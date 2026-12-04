@@ -638,8 +638,8 @@ gateway:
     db_fallback_enabled: true
     # 受控回源超时（秒），0 表示不额外收紧超时
     db_fallback_timeout_seconds: 0
-    # 受控回源限流（实例级 QPS），0 表示不限制
-    db_fallback_max_qps: 0
+    # 受控回源限流（实例级 QPS），默认 10，0 表示不限制
+    db_fallback_max_qps: 10
     # outbox 轮询周期（秒）
     outbox_poll_interval_seconds: 1
     # outbox 滞后告警阈值（秒）
