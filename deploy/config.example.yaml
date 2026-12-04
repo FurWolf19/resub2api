@@ -252,6 +252,11 @@ gateway:
   # 设置过短会在超时后换号重试；请求可能已产生上游用量，换号会导致重复计费。
   # 推荐 60-120 秒。
   openai_response_header_timeout: 0
+  # Maximum total tokens (input + output + cache) accepted for one usage record (default 5000000, 0=disabled)
+  # Usage above the ceiling is written as a zero-cost row plus a warning audit log; the request still succeeds.
+  # 单条 usage 记录允许的最大总 token 数（输入+输出+缓存），默认 5000000，0=关闭。
+  # 超过上限的用量按 0 成本落库并写告警审计日志，请求仍正常返回。
+  max_tokens_per_request: 5000000
   # Opt out of OpenAI gateway transport cooldowns (30 seconds for network reachability, 10 minutes for rejected proxy credentials).
   # Env: GATEWAY_DISABLE_OPENAI_TRANSPORT_ERROR_COOLDOWN=true; default false retains protection.
   # Errors/Ops and bounded request failover remain; HTTP 401/403/429, quota/model limits,
