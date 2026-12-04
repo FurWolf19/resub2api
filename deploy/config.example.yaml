@@ -253,9 +253,10 @@ gateway:
   # 推荐 60-120 秒。
   openai_response_header_timeout: 0
   # Maximum total tokens (input + output + cache) accepted for one usage record (default 5000000, 0=disabled)
-  # Usage above the ceiling is written as a zero-cost row plus a warning audit log; the request still succeeds.
+  # Usage above the ceiling records zero actual charge, keeps the standard billed amount on the usage row for
+  # reconciliation, zeroes the account statistics cost, and writes a warning audit log; the request still succeeds.
   # 单条 usage 记录允许的最大总 token 数（输入+输出+缓存），默认 5000000，0=关闭。
-  # 超过上限的用量按 0 成本落库并写告警审计日志，请求仍正常返回。
+  # 超过上限的请求实际扣除为 0，用量行保留标准计费金额用于核对，账号统计成本清零，并写告警审计日志，请求仍正常返回。
   max_tokens_per_request: 5000000
   # Opt out of OpenAI gateway transport cooldowns (30 seconds for network reachability, 10 minutes for rejected proxy credentials).
   # Env: GATEWAY_DISABLE_OPENAI_TRANSPORT_ERROR_COOLDOWN=true; default false retains protection.
