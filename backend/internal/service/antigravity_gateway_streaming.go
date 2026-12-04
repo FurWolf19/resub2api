@@ -717,6 +717,10 @@ func (s *AntigravityGatewayService) writeMappedClaudeError(c *gin.Context, accou
 		statusCode = http.StatusBadGateway
 		errType = "permission_error"
 		errMsg = "Upstream access forbidden"
+	case 404:
+		statusCode = http.StatusNotFound
+		errType = "not_found_error"
+		errMsg = getPassthroughOrDefault(upstreamMsg, "Not found")
 	case 429:
 		statusCode = http.StatusTooManyRequests
 		errType = "rate_limit_error"

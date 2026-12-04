@@ -65,6 +65,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", ImageGenerationPermissionMessage())
 	}
 	billingModel := mappedModel
+	firstAttemptModel, tryRequestedModelFirst := s.antigravityAliasFirstAttempt(originalModel, mappedModel)
 
 	// 获取 access_token
 	if s.tokenProvider == nil {
@@ -96,7 +97,7 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	transformOpts.EnableIdentityPatch = true // 强制启用，Antigravity 上游必需
 
 	// 转换 Claude 请求为 Gemini 格式
-	geminiBody, err := antigravity.TransformClaudeToGeminiWithOptions(&claudeReq, projectID, mappedModel, transformOpts)
+	geminiBody, err := antigravity.TransformClaudeToGeminiWithOptions(&claudeReq, projectID, firstAttemptModel, transformOpts)
 	if err != nil {
 		return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request")
 	}
@@ -140,6 +141,48 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 	}
 	resp := result.resp
 	defer func() { _ = resp.Body.Close() }()
+
+	aliasFallbackAttempted := false
+	if tryRequestedModelFirst && resp.StatusCode == http.StatusNotFound {
+		firstRespBody := s.readUpstreamErrorBody(resp)
+		if antigravityAliasFallbackResponse(tryRequestedModelFirst, resp.StatusCode, firstRespBody) {
+			aliasFallbackAttempted = true
+			fallbackBody, transformErr := antigravity.TransformClaudeToGeminiWithOptions(&claudeReq, projectID, mappedModel, transformOpts)
+			if transformErr != nil {
+				return nil, s.writeClaudeError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request")
+			}
+			fallbackResult, fallbackErr := s.antigravityRetryLoop(antigravityRetryLoopParams{
+				ctx:             ctx,
+				prefix:          prefix,
+				account:         account,
+				proxyURL:        proxyURL,
+				accessToken:     accessToken,
+				action:          action,
+				body:            fallbackBody,
+				c:               c,
+				httpUpstream:    s.httpUpstream,
+				settingService:  s.settingService,
+				accountRepo:     s.accountRepo,
+				handleError:     s.handleUpstreamError,
+				requestedModel:  originalModel,
+				isStickySession: isStickySession,
+				groupID:         0,
+				sessionHash:     "",
+			})
+			if fallbackErr != nil {
+				if failoverErr := antigravityRetrySwitchToFailover(c, account, fallbackErr); failoverErr != nil {
+					return nil, failoverErr
+				}
+				return nil, s.writeMappedClaudeError(c, account, resp.StatusCode, resp.Header.Get("x-request-id"), firstRespBody)
+			}
+			_ = resp.Body.Close()
+			resp = fallbackResult.resp
+		}
+	}
+	if tryRequestedModelFirst && !aliasFallbackAttempted && resp.StatusCode < 400 {
+		// 首请求按用户请求的别名成功，计费也按实际发送的模型名。
+		billingModel = firstAttemptModel
+	}
 
 	if resp.StatusCode >= 400 {
 		respBody := s.readUpstreamErrorBody(resp)
@@ -235,6 +278,8 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 					_ = resp.Body.Close()
 					resp = retryResp
 					respBody = nil
+					// 签名整流重试固定发送映射目标，计费随之回到映射模型。
+					billingModel = mappedModel
 					break
 				}
 
@@ -349,6 +394,8 @@ func (s *AntigravityGatewayService) Forward(ctx context.Context, c *gin.Context,
 								_ = resp.Body.Close()
 								resp = retryResp
 								respBody = nil
+								// 预算整流重试固定发送映射目标，计费随之回到映射模型。
+								billingModel = mappedModel
 							} else {
 								retryBody := s.readUpstreamErrorBody(retryResp)
 								_ = retryResp.Body.Close()

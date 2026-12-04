@@ -1196,6 +1196,11 @@ type GatewayConfig struct {
 	// Gemini 同账号重试次数（429/5xx 等可重试错误在换号前对同一账号的重发次数，不含首次请求）
 	MaxSameAccountRetriesGemini int `mapstructure:"max_same_account_retries_gemini"`
 
+	// AntigravityModelAliasFallback：旧 opus 4.5 别名（claude-opus-4-5-thinking、
+	// claude-opus-4-5-20251101）默认先按请求名转发；命中这两个别名的请求遇到任意
+	// 上游 404（含 model-not-found、路径或项目不存在）都会用映射目标额外重试一次。
+	// 关闭后恢复旧行为：直接发送映射目标、不重试。
+	AntigravityModelAliasFallback bool `mapstructure:"antigravity_model_alias_fallback"`
 	// Let the upstream decide whether to stream thought summaries on Antigravity Gemini compatibility requests.
 	AntigravityGeminiOmitIncludeThoughts bool `mapstructure:"antigravity_gemini_omit_include_thoughts"`
 	// Antigravity 429 fallback 限流时间（分钟），解析重置时间失败时使用
@@ -2628,6 +2633,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.image_concurrency.wait_timeout_seconds", 30)
 	viper.SetDefault("gateway.image_concurrency.max_waiting_requests", 100)
 	viper.SetDefault("gateway.antigravity_gemini_omit_include_thoughts", false)
+	viper.SetDefault("gateway.antigravity_model_alias_fallback", true)
 	viper.SetDefault("gateway.antigravity_fallback_cooldown_minutes", 1)
 	viper.SetDefault("gateway.antigravity_extra_retries", 10)
 	viper.SetDefault("gateway.max_body_size", int64(256*1024*1024))
