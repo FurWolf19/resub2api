@@ -51,6 +51,12 @@ type antigravityCompatUpstreamCall struct {
 	proxyURL     string
 	accessToken  string
 	geminiBody   []byte
+
+	// 旧别名回退状态，与 /v1/messages 路由共享同一套判定。
+	mappedModel       string
+	tryRequestedFirst bool
+	claudeRequest     *antigravity.ClaudeRequest
+	projectID         string
 }
 
 // ForwardAsChatCompletions 使用 Antigravity 原生 OAuth 账号转发 Chat Completions 请求。
@@ -242,7 +248,46 @@ func (s *AntigravityGatewayService) forwardAntigravityCompat(
 		return nil, s.handleAntigravityCompatTransportError(c, err)
 	}
 
-	return s.consumeAntigravityCompatResponse(ctx, c, account, call, result.resp)
+	resp := result.resp
+	// 命中旧别名时，首请求遇到任意上游 404 用映射目标额外重试一次，不链式重试。
+	if call.tryRequestedFirst && resp.StatusCode == http.StatusNotFound {
+		firstRespBody := s.readUpstreamErrorBody(resp)
+		if antigravityAliasFallbackResponse(call.tryRequestedFirst, resp.StatusCode, firstRespBody) {
+			fallbackBody, buildErr := s.buildAntigravityCompatGeminiBody(ctx, call.request.claudeBody, call.claudeRequest, call.projectID, call.mappedModel)
+			if buildErr != nil {
+				_ = resp.Body.Close()
+				return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request")
+			}
+			fallbackResult, fallbackErr := s.antigravityRetryLoop(antigravityRetryLoopParams{
+				ctx:             ctx,
+				prefix:          call.prefix,
+				account:         account,
+				proxyURL:        call.proxyURL,
+				accessToken:     call.accessToken,
+				action:          "streamGenerateContent",
+				body:            fallbackBody,
+				c:               c,
+				httpUpstream:    s.httpUpstream,
+				settingService:  s.settingService,
+				accountRepo:     s.accountRepo,
+				handleError:     s.handleUpstreamError,
+				requestedModel:  call.request.originalModel,
+				isStickySession: false,
+				groupID:         0,
+				sessionHash:     "",
+			})
+			if fallbackErr != nil {
+				_ = resp.Body.Close()
+				return nil, s.handleAntigravityCompatTransportError(c, fallbackErr)
+			}
+			_ = resp.Body.Close()
+			resp = fallbackResult.resp
+			// 回退成功或以映射目标结束，计费按实际发往上游的映射目标模型名。
+			call.billingModel = call.mappedModel
+		}
+	}
+
+	return s.consumeAntigravityCompatResponse(ctx, c, account, call, resp)
 }
 
 func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
@@ -273,6 +318,8 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", ImageGenerationPermissionMessage())
 	}
 
+	firstAttemptModel, tryRequestedFirst := s.antigravityAliasFirstAttempt(request.originalModel, mappedModel)
+
 	if s.tokenProvider == nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadGateway, "api_error", "Antigravity token provider not configured")
 	}
@@ -289,19 +336,23 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 		_ = s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
-	geminiBody, err := s.buildAntigravityCompatGeminiBody(ctx, request.claudeBody, &claudeRequest, projectID, mappedModel)
+	geminiBody, err := s.buildAntigravityCompatGeminiBody(ctx, request.claudeBody, &claudeRequest, projectID, firstAttemptModel)
 	if err != nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request")
 	}
 
 	request.reasoningEffort = ApplyThinkingEnabledFallback(request.reasoningEffort, request.originalBody, mappedModel)
 	return &antigravityCompatUpstreamCall{
-		request:      request,
-		billingModel: mappedModel,
-		prefix:       logPrefix(getSessionID(c), account.Name),
-		proxyURL:     antigravityCompatProxyURL(account),
-		accessToken:  accessToken,
-		geminiBody:   geminiBody,
+		request:           request,
+		billingModel:      firstAttemptModel,
+		mappedModel:       mappedModel,
+		tryRequestedFirst: tryRequestedFirst,
+		claudeRequest:     &claudeRequest,
+		projectID:         projectID,
+		prefix:            logPrefix(getSessionID(c), account.Name),
+		proxyURL:          antigravityCompatProxyURL(account),
+		accessToken:       accessToken,
+		geminiBody:        geminiBody,
 	}, nil
 }
 
