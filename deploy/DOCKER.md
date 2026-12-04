@@ -10,7 +10,7 @@ docker run -d \
   -p 8080:8080 \
   -e DATABASE_URL="postgres://user:pass@host:5432/sub2api" \
   -e REDIS_URL="redis://host:6379" \
-  njmlp/resub2api:v0.2.26
+  njmlp/resub2api:v0.2.27
 ```
 
 ## Docker Compose
@@ -20,7 +20,7 @@ version: '3.8'
 
 services:
   sub2api:
-    image: njmlp/resub2api:v0.2.26
+    image: njmlp/resub2api:v0.2.27
     ports:
       - "8080:8080"
     environment:
@@ -72,6 +72,32 @@ Docker restores existing containers after a host restart.
 | `PORT` | Server port | No | `8080` |
 | `GIN_MODE` | Gin framework mode (`debug`/`release`) | No | `release` |
 
+## Gateway Limits and Model Alias Fallback
+
+### Per-request token ceiling
+
+`GATEWAY_MAX_TOKENS_PER_REQUEST` (default `5000000`) caps the total tokens a
+single usage report may consume. When a report exceeds the ceiling, the request
+still succeeds but billing is skipped: the actual charge is recorded as zero
+while the usage row keeps the standard billed amount for reconciliation, and
+account-level statistics cost is zeroed so one runaway report cannot inflate
+account totals. A warning is logged for audit. Set the value to `0` to disable
+the ceiling.
+
+### Antigravity legacy opus 4.5 alias fallback
+
+`GATEWAY_ANTIGRAVITY_MODEL_ALIAS_FALLBACK` (default `true`) sends the two legacy
+opus 4.5 aliases (`claude-opus-4-5-thinking`, `claude-opus-4-5-20251101`) using
+the requested name first. Accounts that can only serve 4.5 succeed on that first
+attempt without a retry. Accounts that can only serve 4.6, where the old alias is
+no longer accepted upstream, succeed through the single `404` retry with the
+mapped target. Set it to `false` to send the mapped target directly and keep the
+previous behavior.
+
+Upstream `404` responses on Antigravity Claude requests are now returned to the
+client as `404` instead of being wrapped as `502`. This applies to every model,
+not only the legacy aliases.
+
 ## Supported Architectures
 
 - `linux/amd64`
@@ -83,8 +109,8 @@ Check the published `njmlp/resub2api` manifest for the tag you deploy; the fork 
 
 Pin an explicit version tag in deployment files instead of tracking a floating tag.
 
-- `v0.2.26` - Current fork release
-- `v0.2.25` - Previous fork release
+- `v0.2.27` - Current
+- `v0.2.26` - Previous
 
 ## Links
 
