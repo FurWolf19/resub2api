@@ -10,7 +10,7 @@ docker run -d \
   -p 8080:8080 \
   -e DATABASE_URL="postgres://user:pass@host:5432/sub2api" \
   -e REDIS_URL="redis://host:6379" \
-  njmlp/resub2api:v0.2.27
+  njmlp/resub2api:v0.2.28
 ```
 
 ## Docker Compose
@@ -20,7 +20,7 @@ version: '3.8'
 
 services:
   sub2api:
-    image: njmlp/resub2api:v0.2.27
+    image: njmlp/resub2api:v0.2.28
     ports:
       - "8080:8080"
     environment:
@@ -98,6 +98,12 @@ Upstream `404` responses on Antigravity Claude requests are now returned to the
 client as `404` instead of being wrapped as `502`. This applies to every model,
 not only the legacy aliases.
 
+### Upstream gzip request bodies
+
+`GATEWAY_UPSTREAM_GZIP_REQUEST_HOSTS` (default empty) lists upstream hosts whose
+replayable JSON request bodies are gzip-compressed. Comma-separate exact hosts or
+`*.example.com` wildcards. Empty disables compression.
+
 ## Supported Architectures
 
 - `linux/amd64`
@@ -109,8 +115,8 @@ Check the published `njmlp/resub2api` manifest for the tag you deploy; the fork 
 
 Pin an explicit version tag in deployment files instead of tracking a floating tag.
 
-- `v0.2.27` - Current
-- `v0.2.26` - Previous
+- `v0.2.28` - Current
+- `v0.2.27` - Previous
 
 ## Links
 
