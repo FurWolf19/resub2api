@@ -166,7 +166,8 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, false, routingModel)
 	}
-	requiresResponses := openAIProtocolRequiresResponses(c, account, gjson.GetBytes(body, "model").String(), body, false)
+	requiresResponses := openAIProtocolRequiresResponses(c, account, gjson.GetBytes(body, "model").String(), body, false) ||
+		compositePoolOpenAIUnknownPrefersResponses(ctx, account, inbound)
 	switch s.resolveUpstreamProtocolForRequest(ctx, account, inbound, routingModel, requiresResponses) {
 	case APIProtocolAnthropic:
 		if convertResponsesShape {

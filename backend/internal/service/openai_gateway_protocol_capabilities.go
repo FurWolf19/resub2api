@@ -232,6 +232,21 @@ func openAIResponsesAutoMode(account *Account) bool {
 	return openai_compat.EffectiveResponsesMode(account.Extra) == openai_compat.ResponsesSupportModeAuto
 }
 
+// compositePoolOpenAIUnknownPrefersResponses 报告 composite 池请求选中的 OpenAI
+// 账号在能力未知时是否应按 Responses 委派。池内平台是显式指定的 OpenAI 家族，
+// 上游委派链默认走 Responses（池测试断言出站 reasoning.effort）；fork 的 auto
+// 协议跟随只对非池请求生效，未探测能力时不再据此把池内委派降级成 Chat
+// Completions。已有能力结论（含确认 CC-only）仍由 ChooseProtocol 决定。
+func compositePoolOpenAIUnknownPrefersResponses(ctx context.Context, account *Account, inbound string) bool {
+	if inbound != APIProtocolChatCompletions || !openAIResponsesAutoMode(account) {
+		return false
+	}
+	if len(CompositeCandidatePlatformsFromContext(ctx)) == 0 {
+		return false
+	}
+	return !openai_compat.ResolveProtocolCapabilities(account.Extra).HasKnown()
+}
+
 // openAIProtocolProbeEligible 报告账号是否应执行双协议能力探测。
 //
 // 只有“OpenAI APIKey + auto”且不按模型分流、不走 adaptive、不按入站协议

@@ -254,6 +254,12 @@ func (s *SchedulerSnapshotService) ListSchedulableAccounts(ctx context.Context, 
 			if s.emptyFallbackSuppressed(bucket) {
 				return nil, useMixed, nil
 			}
+			// 缓存命中（即使为空）是权威结果：DB 回源未启用或没有账号仓储时，
+			// 空命中必须按空桶返回，不能降级成 cache-not-ready。否则多平台池
+			// 枚举时任一候选平台恰好没有账号就会中断整池调度。
+			if !s.emptySnapshotHitFallbackAvailable() {
+				return nil, useMixed, nil
+			}
 		}
 	}
 
@@ -1691,6 +1697,18 @@ func (s *SchedulerSnapshotService) guardFallback(ctx context.Context) error {
 		return ErrSchedulerFallbackLimited
 	}
 	return ErrSchedulerCacheNotReady
+}
+
+// emptySnapshotHitFallbackAvailable 报告空快照命中时是否真的能回源数据库。
+// 回源关闭（或没有账号仓储）时缓存命中就是权威结果，空桶按空返回。
+func (s *SchedulerSnapshotService) emptySnapshotHitFallbackAvailable() bool {
+	if s.accountRepo == nil {
+		return false
+	}
+	if s.cfg == nil {
+		return true
+	}
+	return s.cfg.Gateway.Scheduling.DbFallbackEnabled
 }
 
 // emptyFallbackSuppressed 报告该 bucket 是否处于“回源为空”的负缓存窗口内。
